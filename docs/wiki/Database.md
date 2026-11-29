@@ -199,6 +199,29 @@ drift out of sync with the bytes it is supposed to point at.
 
 ### Physical entity-relationship diagram
 
+#### Resumen para la entrega
+
+Este DER físico representa únicamente entidades y relaciones del negocio de Ludarium. No
+incluye controladores, servicios, repositorios ni otros componentes arquitecturales. Cada
+atributo corresponde a una columna atómica, por lo que las colecciones se modelan en filas y
+tablas propias para respetar la primera forma normal (1FN). El diagrama indica las claves
+primarias (`PK`), foráneas (`FK`) y únicas (`UK`), además de la cardinalidad de cada relación.
+
+Las relaciones uno-a-muchos principales son: usuario–juegos, juego–archivos, usuario–noticias,
+juego–discusiones, discusión–respuestas y usuario–comentarios. Las preferencias del usuario y
+la personalización del juego son uno-a-cero-o-uno, porque la fila dependiente usa la clave del
+usuario o juego como `PK` y `FK`.
+
+Las relaciones muchos-a-muchos no se guardan como colecciones ni como una relación directa en
+las tablas. Se resuelven con entidades asociativas físicas: `GAME_TAG_ASSIGNMENTS`,
+`FAVORITE_GAMES`, `FORUM_DISCUSSION_FORUM_TAGS` y `FOLLOWS`. Cada una contiene las claves
+foráneas de las entidades que relaciona y usa una clave primaria compuesta para impedir
+duplicados. Los ratings de foros también usan una clave compuesta `(discussion_id, user_id)`;
+así cada usuario puede tener una valoración por discusión y actualizarla.
+
+Los comentarios usan `target_type` para distinguir comentarios de juegos y noticias. Una
+restricción de base de datos exige que cada comentario tenga exactamente uno de esos destinos.
+
 This diagram shows the business data stored in PostgreSQL. It omits controllers, services,
 repositories and other architectural classes. Every attribute shown belongs to one column;
 collections are represented by separate rows and join tables to preserve first normal form.
