@@ -197,6 +197,186 @@ drift out of sync with the bytes it is supposed to point at.
 
 ## Entity model
 
+### Physical entity-relationship diagram
+
+This diagram shows the business data stored in PostgreSQL. It omits controllers, services,
+repositories and other architectural classes. Every attribute shown belongs to one column;
+collections are represented by separate rows and join tables to preserve first normal form.
+`PK` marks a primary key, `FK` a foreign key, and `UK` a unique constraint. Optional foreign
+keys are nullable.
+
+```mermaid
+erDiagram
+    APP_USER {
+        BIGINT id PK
+        VARCHAR username UK
+        VARCHAR email UK
+        VARCHAR password_hash
+        VARCHAR role
+        VARCHAR description
+        BYTEA profile_image
+        VARCHAR profile_image_content_type
+        TIMESTAMPTZ created_at
+    }
+    GAMES {
+        VARCHAR id PK
+        BIGINT owner_id FK
+        VARCHAR title
+        TEXT description
+        VARCHAR cover_image_url
+        VARCHAR entry_file
+        VARCHAR status
+        TIMESTAMPTZ created_at
+    }
+    GAME_FILES {
+        VARCHAR game_id PK, FK
+        VARCHAR path PK
+        VARCHAR content_type
+        BYTEA content
+    }
+    COMMENTS {
+        BIGINT id PK
+        VARCHAR target_type
+        VARCHAR game_id FK
+        BIGINT noticia_id FK
+        BIGINT author_id FK
+        BIGINT parent_comment_id FK
+        VARCHAR content
+        INTEGER rating
+        TIMESTAMPTZ created_at
+        BOOLEAN edited
+    }
+    USER_SETTINGS {
+        BIGINT user_id PK, FK
+        SMALLINT volume
+        VARCHAR language
+        VARCHAR theme
+    }
+    GAME_CUSTOMIZATIONS {
+        VARCHAR game_id PK, FK
+        VARCHAR background_color
+        VARCHAR accent_color
+        VARCHAR text_color
+        VARCHAR font_family
+        VARCHAR background_style
+        TIMESTAMPTZ updated_at
+    }
+    TAGS {
+        BIGINT id PK
+        VARCHAR name UK
+        VARCHAR slug UK
+    }
+    GAME_TAG_ASSIGNMENTS {
+        VARCHAR game_id PK, FK
+        BIGINT tag_id PK, FK
+        BIGINT user_id PK, FK
+        TIMESTAMPTZ assigned_at
+    }
+    FAVORITE_GAMES {
+        BIGINT user_id PK, FK
+        VARCHAR game_id PK, FK
+        TIMESTAMPTZ created_at
+    }
+    FORUM_DISCUSSIONS {
+        BIGINT id PK
+        VARCHAR game_id FK
+        BIGINT author_id FK
+        VARCHAR title
+        VARCHAR description
+        BYTEA cover_image
+        VARCHAR cover_image_content_type
+        TIMESTAMPTZ created_at
+    }
+    FORUM_REPLIES {
+        BIGINT id PK
+        BIGINT discussion_id FK
+        BIGINT author_id FK
+        BIGINT parent_reply_id FK
+        VARCHAR content
+        TIMESTAMPTZ created_at
+    }
+    FORUM_RATINGS {
+        BIGINT discussion_id PK, FK
+        BIGINT user_id PK, FK
+        SMALLINT rating
+        TIMESTAMPTZ created_at
+        TIMESTAMPTZ updated_at
+    }
+    FORUM_TAGS {
+        BIGINT id PK
+        VARCHAR name UK
+        VARCHAR slug UK
+    }
+    FORUM_DISCUSSION_FORUM_TAGS {
+        BIGINT discussion_id PK, FK
+        BIGINT forum_tag_id PK, FK
+    }
+    FOLLOWS {
+        BIGINT follower_id PK, FK
+        BIGINT followed_id PK, FK
+        TIMESTAMPTZ created_at
+    }
+    NOTICIAS {
+        BIGINT id PK
+        BIGINT author_id FK
+        VARCHAR title
+        VARCHAR description
+        TIMESTAMPTZ published_at
+        BOOLEAN has_image
+    }
+    NOTICIA_IMAGES {
+        BIGINT noticia_id PK, FK
+        VARCHAR content_type
+        BYTEA content
+    }
+
+    APP_USER ||--o{ GAMES : owns
+    GAMES ||--o{ GAME_FILES : stores
+    APP_USER ||--o| USER_SETTINGS : has
+    GAMES ||--o| GAME_CUSTOMIZATIONS : customizes
+    APP_USER ||--o{ COMMENTS : authors_comments
+    GAMES o|--o{ COMMENTS : receives_game_comments
+    NOTICIAS o|--o{ COMMENTS : receives_news_comments
+    COMMENTS o|--o{ COMMENTS : replies_to
+    GAMES ||--o{ GAME_TAG_ASSIGNMENTS : tagged_by
+    TAGS ||--o{ GAME_TAG_ASSIGNMENTS : assigned_as
+    APP_USER ||--o{ GAME_TAG_ASSIGNMENTS : assigns
+    APP_USER ||--o{ FAVORITE_GAMES : saves
+    GAMES ||--o{ FAVORITE_GAMES : favorited
+    GAMES ||--o{ FORUM_DISCUSSIONS : discussed_in
+    APP_USER ||--o{ FORUM_DISCUSSIONS : authors
+    FORUM_DISCUSSIONS ||--o{ FORUM_REPLIES : has
+    APP_USER ||--o{ FORUM_REPLIES : writes
+    FORUM_REPLIES o|--o{ FORUM_REPLIES : replies_to
+    FORUM_DISCUSSIONS ||--o{ FORUM_RATINGS : rated_by
+    APP_USER ||--o{ FORUM_RATINGS : rates
+    FORUM_DISCUSSIONS ||--o{ FORUM_DISCUSSION_FORUM_TAGS : tagged_with
+    FORUM_TAGS ||--o{ FORUM_DISCUSSION_FORUM_TAGS : used_by
+    APP_USER ||--o{ FOLLOWS : follows_as_follower
+    APP_USER ||--o{ FOLLOWS : followed_as_creator
+    APP_USER ||--o{ NOTICIAS : publishes
+    NOTICIAS ||--o| NOTICIA_IMAGES : has_image
+```
+
+`COMMENTS.target_type` is a discriminator: the database constraint requires exactly one
+target (`game_id` for `GAME` or `noticia_id` for `NEWS`). The nullable target columns in the
+diagram therefore do not mean a comment can exist without a target.
+
+The logical many-to-many relationships are stored physically as join entities:
+
+- `GAME_TAG_ASSIGNMENTS` links games, tags and the user who assigned each tag; its composite
+  primary key is `(game_id, tag_id, user_id)`.
+- `FAVORITE_GAMES` links users and games; its composite primary key is `(user_id, game_id)`.
+- `FORUM_DISCUSSION_FORUM_TAGS` links discussions and forum tags; its composite primary key is
+  `(discussion_id, forum_tag_id)`.
+- `FOLLOWS` links two user roles, follower and followed; its primary key is
+  `(follower_id, followed_id)` and self-following is prohibited.
+
+`FORUM_RATINGS` is also keyed by `(discussion_id, user_id)`, enforcing one rating per user for
+each discussion while allowing that rating to be updated. `USER_SETTINGS` and
+`GAME_CUSTOMIZATIONS` use the referenced row's ID as both primary key and foreign key, so each
+user/game can have at most one settings/customization row.
+
 ### `User` → `app_user`
 
 | Field | Column | Notes |
@@ -205,6 +385,7 @@ drift out of sync with the bytes it is supposed to point at.
 | `username` | `username` | unique, max 30 |
 | `email` | `email` | unique, max 254 |
 | `passwordHash` | `password_hash` | prefixed hash, max 255 |
+| `role` | `role` | `USER` or `ADMIN`; defaults to `USER` |
 | `description` | `description` | nullable, max 500 |
 | `profileImage` | `profile_image` | nullable `bytea`, max 2 MB by application rule |
 | `profileImageContentType` | `profile_image_content_type` | nullable, max 50; `image/png` or `image/jpeg` |
@@ -256,12 +437,15 @@ repository lookup as the game files.
 | Field | Column | Notes |
 | --- | --- | --- |
 | `id` | `id` | `Long`, IDENTITY |
-| `game` | `game_id` | `@ManyToOne(LAZY, optional = false)` |
+| `targetType` | `target_type` | `GAME` or `NEWS`; determines which target FK is populated |
+| `game` | `game_id` | nullable FK; populated for `GAME` comments |
+| `noticia` | `noticia_id` | nullable FK; populated for `NEWS` comments |
 | `author` | `author_id` | `@ManyToOne(LAZY, optional = false)` |
 | `parentComment` | `parent_comment_id` | self-reference, nullable |
 | `content` | `content` | max 1000 |
-| `rating` | `rating` | nullable, 1-5 |
+| `rating` | `rating` | nullable, 1-5; used for game comments, not news comments |
 | `createdAt` | `created_at` | not updatable |
+| `edited` | `edited` | boolean, false until content is updated |
 
 Helpers `isRoot()` and `rootComment()` implement the one-level-deep rule: replying to a reply
 rewrites the parent to the root, so the tree never grows past one level.
